@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Update dependencies.
+- Windows build broke by dua-core 7.0.0 https://github.com/Byron/dua-cli/issues/444 waiting for a response by upstream.
+
 ## [0.2.4] - 2026-11-03
 
 - Add support for color mode configuration.

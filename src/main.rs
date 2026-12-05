@@ -7,10 +7,10 @@ mod errors;
 mod exiftool;
 mod logging;
 mod pretty_duration;
-mod tie_command_to_thread;
 
 use alloc::{collections::BTreeSet, sync::Arc};
 use core::{
+  iter,
   num::NonZero,
   str::FromStr as _,
   sync::atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -24,6 +24,7 @@ use std::{
 use anyhow::{Context as _, bail};
 use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Utc};
 use clap::{Arg, ArgAction, command, value_parser};
+use dua_core::MultiWalk;
 use rayon::prelude::*;
 use tracing::{Level, error, info, trace, warn};
 
@@ -237,145 +238,170 @@ fn check_root_dirs_recursive<P: AsRef<Path> + Sync>(
   root_dirs: &[P],
   process_state: &Arc<ProcessState>,
 ) {
-  let root_walk = {
+  let mut root_walk = {
     let process_state = process_state.clone();
 
     let thread_count = std::thread::available_parallelism().map_or(4, NonZero::get);
 
-    dua_core::walk_roots(
-      root_dirs
-        .iter()
-        .inspect(|root_dir| {
-          let root_dir = root_dir.as_ref();
-          info!(
-            file_path = %root_dir.display(),
-            "Processing top level directory",
-          );
-        })
-        .map(|path| path.as_ref().to_path_buf())
-        .enumerate(),
+    let multi_walk_builder = MultiWalk::prepare(
       thread_count,
       dua_core::Order::ParentFirst,
       dua_core::Options::default(),
-      move |_, entry| {
-        if process_state.should_exit.load(Ordering::Relaxed) {
-          return false;
-        }
+    );
+    let roots = root_dirs
+      .iter()
+      .inspect(|root_dir| {
+        let root_dir = root_dir.as_ref();
+        info!(
+          file_path = %root_dir.display(),
+          "Processing top level directory",
+        );
+      })
+      .map(|path| path.as_ref().to_path_buf())
+      .enumerate();
+    let descend = move |_: usize, entry: &dua_core::Entry| {
+      if process_state.should_exit.load(Ordering::Relaxed) {
+        return false;
+      }
 
-        if process_state.skip_hidden_files {
-          let is_hidden = match is_hidden(entry) {
-            Ok(is_hidden) => is_hidden,
-            Err(io_error) => {
-              process_state
-                .stat_files_errors
-                .fetch_add(1, Ordering::Relaxed);
-              let file_path = entry.path();
-              error!(
-                file_path = %file_path.display(),
-                source = %io_error,
-                "Failed to check if file is hidden",
-              );
-              return false;
-            },
-          };
-          if is_hidden {
-            return false;
-          }
-        }
-
-        if is_excluded(&entry.path(), &process_state.excluded_files) {
-          process_state
-            .stat_folders_skipped
-            .fetch_add(1, Ordering::Relaxed);
-          return false;
-        }
-
-        true
-      },
-    )
-  };
-
-  let _: Result<(), OperationCancelled> =
-    root_walk
-      .par_bridge()
-      .try_for_each(|(root_index, root_event)| {
-        if process_state.should_exit.load(Ordering::Relaxed) {
-          return Err(OperationCancelled);
-        }
-
-        let root_dir = root_dirs[root_index].as_ref();
-
-        let entry_result = match root_event {
-          dua_core::RootEvent::Entry(entry_result) => entry_result,
-          dua_core::RootEvent::Finished => {
-            process_state
-              .stat_folders_checked
-              .fetch_add(1, Ordering::Relaxed);
-            info!(
-              file_path = %root_dir.display(),
-              "Finished top level directory",
-            );
-            return Ok(());
-          },
-        };
-
-        let entry = match entry_result {
-          Ok(entry) => entry,
-          Err(e) => {
-            error!(
-              file_path = %e.path().unwrap_or(root_dir).display(),
-              source = %e.io_error(),
-              "Failed to read file entry while processing directory",
-            );
+      if process_state.skip_hidden_files {
+        let is_hidden = match is_hidden(entry) {
+          Ok(is_hidden) => is_hidden,
+          Err(io_error) => {
             process_state
               .stat_files_errors
               .fetch_add(1, Ordering::Relaxed);
-            return Ok(());
+            let file_path = entry.path();
+            error!(
+              file_path = %file_path.display(),
+              source = %io_error,
+              "Failed to check if file is hidden",
+            );
+            return false;
           },
         };
-
-        let path = entry.path();
-        if is_excluded(&path, &process_state.excluded_files) {
-          process_state
-            .stat_files_skipped
-            .fetch_add(1, Ordering::Relaxed);
-          return Ok(());
+        if is_hidden {
+          return false;
         }
+      }
 
-        let file_type = entry.file_type;
-        if file_type.is_dir()
-        // Always process the root directory even if it is a symlink.
-        || path == root_dir
-        {
+      if is_excluded(&entry.path(), &process_state.excluded_files) {
+        process_state
+          .stat_folders_skipped
+          .fetch_add(1, Ordering::Relaxed);
+        return false;
+      }
+
+      true
+    };
+    multi_walk_builder.start_paths(roots, descend)
+  };
+
+  let _: Result<(), OperationCancelled> = iter::from_fn(|| root_walk.recv(None).transpose())
+    .par_bridge()
+    .try_for_each(|res| {
+      if process_state.should_exit.load(Ordering::Relaxed) {
+        return Err(OperationCancelled);
+      }
+
+      let (root_index, root_event) = match res {
+        Ok(root_event_with_index) => root_event_with_index,
+        Err(error) => {
+          error!(source = %error, "Timeout while listing files");
+          return Ok(());
+        },
+      };
+
+      let root_dir = root_dirs[root_index].as_ref();
+
+      let result_entries = match root_event {
+        dua_core::RootEvent::Entries(result_entries) => result_entries,
+        dua_core::RootEvent::WorkerFailed(e) => {
+          error!(
+            source = %e.io_error(),
+            "File listing worker failed",
+          );
+          return Ok(());
+        },
+        dua_core::RootEvent::Finished => {
           process_state
             .stat_folders_checked
             .fetch_add(1, Ordering::Relaxed);
-          trace!(
-            file_path = %path.display(),
-            "Processing directory",
+          info!(
+            file_path = %root_dir.display(),
+            "Finished top level directory",
           );
-        } else if file_type.is_file() {
-          check_file(&path, process_state);
-        } else {
-          process_state
-            .stat_files_skipped
-            .fetch_add(1, Ordering::Relaxed);
-          if file_type.is_symlink() {
-            warn!(
-              file_path = %path.display(),
-              "Skipping symbolic link",
-            );
-          } else {
-            warn!(
-                file_path = %path.display(),
-                "Skipping non-file entry: {:#?}",
-                file_type,
-            );
-          }
-        }
+          return Ok(());
+        },
+      };
 
-        Ok(())
-      });
+      for result_entry in result_entries {
+        process_entry(process_state, root_dir, result_entry);
+      }
+
+      Ok(())
+    });
+}
+
+fn process_entry(
+  process_state: &ProcessState,
+  root_dir: &Path,
+  entry: Result<dua_core::Entry, dua_core::Error>,
+) {
+  let entry = match entry {
+    Ok(entry) => entry,
+    Err(e) => {
+      error!(
+        file_path = %e.path().unwrap_or(root_dir).display(),
+        source = %e.io_error(),
+        "Failed to read file entry while processing directory",
+      );
+      process_state
+        .stat_files_errors
+        .fetch_add(1, Ordering::Relaxed);
+      return;
+    },
+  };
+
+  let path = entry.path();
+  if is_excluded(&path, &process_state.excluded_files) {
+    process_state
+      .stat_files_skipped
+      .fetch_add(1, Ordering::Relaxed);
+    return;
+  }
+
+  let file_type = entry.file_type;
+  if file_type.is_dir()
+        // Always process the root directory even if it is a symlink.
+        || path == root_dir
+  {
+    process_state
+      .stat_folders_checked
+      .fetch_add(1, Ordering::Relaxed);
+    trace!(
+      file_path = %path.display(),
+      "Processing directory",
+    );
+  } else if file_type.is_file() {
+    check_file(&path, process_state);
+  } else {
+    process_state
+      .stat_files_skipped
+      .fetch_add(1, Ordering::Relaxed);
+    if file_type.is_symlink() {
+      warn!(
+        file_path = %path.display(),
+        "Skipping symbolic link",
+      );
+    } else {
+      warn!(
+          file_path = %path.display(),
+          "Skipping non-file entry: {:#?}",
+          file_type,
+      );
+    }
+  }
 }
 
 const OLD_MODIFIED_TIME_THRESHOLD: NaiveDateTime = NaiveDateTime::new(
@@ -426,7 +452,7 @@ macro_rules! dyn_event {
     };
 }
 
-fn check_file(file_path: &Path, process_state: &Arc<ProcessState>) {
+fn check_file(file_path: &Path, process_state: &ProcessState) {
   trace!(
     file_path = %file_path.display(),
     "Processing file",

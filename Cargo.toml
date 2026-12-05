@@ -87,7 +87,7 @@ categories = ["date-and-time"]
 keywords = ["image", "exif", "date", "time", "fixer"]
 
 [dependencies]
-clap = { version = "4.5", default-features = false, features = [
+clap = { version = "4.6.10", default-features = false, features = [
   "cargo",
   "std",
   "color",
@@ -97,61 +97,60 @@ clap = { version = "4.5", default-features = false, features = [
   "suggestions",
   "wrap_help",
 ] }
-thiserror = { version = "2.0", default-features = false, features = [
+thiserror = { version = "2.0.21", default-features = false, features = [
   "std", # Provides support for backtraces.
 ] }
-tracing = { version = "0.1", default-features = false, features = [
+tracing = { version = "0.1.44", default-features = false, features = [
   "std",        # No idea what this changes. It is not required.
   "attributes", # No idea what this changes. It is not required.
 ] }
-tracing-subscriber = { version = "0.3", default-features = false, features = [
+tracing-subscriber = { version = "0.3.23", default-features = false, features = [
   "ansi",       # for color formatting
   "env-filter", # for env filtering
   "fmt",        # for formatting
   "smallvec",   # No idea what this changes. It is not required.
   "std",        # No idea what this changes. It is not required.
 ] }
-chumsky = { version = "0.13", default-features = false, features = [
+chumsky = { version = "0.14.2", default-features = false, features = [
   "stacker", # Prevents stack overflows.
   "std",     # No idea what this changes. It is not required.
 ] }
-chrono = { version = "0.4", default-features = false, features = [
+chrono = { version = "0.4.45", default-features = false, features = [
   "std",
   "clock",
 ] }
-rayon = { version = "1.10", default-features = false }
+rayon = { version = "1.12.0", default-features = false }
 ctrlc = { version = "3.5.2", default-features = false, features = [
   "termination",
 ] }
-regex = { version = "1.11", default-features = false, features = [
+regex = { version = "1.13.2", default-features = false, features = [
   "unicode-case", # Minimal necessary feature
   "unicode-perl", # Minimal necessary feature
   "unicode",      # Enable all unicode features for safety
   "std",          # Improves performance
   "perf",         # Improves performance further
 ] }
-ariadne = { version = "0.6", default-features = false, features = [
+ariadne = { version = "0.6.0", default-features = false, features = [
   "auto-color",
 ] }
-nom = { version = "8.0", default-features = false, features = [
+nom = { version = "8.0.0", default-features = false, features = [
   "std", # No idea what this changes. It is not required.
 ] }
-anyhow = { version = "1.0", default-features = false, features = [
+anyhow = { version = "1.0.105", default-features = false, features = [
   "std", # No idea what this changes. It is not required.
 ] }
-process-wrap = { version = "10.0.1", features = [
+process-wrap = { version = "11.0.0", features = [
   "creation-flags",
   "job-object",
   "process-group",
   "std",
+  "kill-on-drop",
+  "propagate-thread-death",
 ], default-features = false }
-dua-core = { version = "6.1.0", features = ["unstable"] }
-
-[target.'cfg(unix)'.dependencies]
-nix = { version = "0.31.3", default-features = false }
+dua-core = { version = "7.0.0" } # Bugged missing feature see https://github.com/Byron/dua-cli/issues/444 , features = ["unstable"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.2", features = ["Win32_System_Threading"] }
+windows = { version = "0.101.0", features = ["Win32_System_Threading"] }
 
 [lints]
 workspace = true

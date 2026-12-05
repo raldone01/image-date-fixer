@@ -12,7 +12,7 @@ use chrono::NaiveDateTime;
 use process_wrap::std::*;
 use tracing::info;
 
-use crate::{errors::ErrorWithFilePath, tie_command_to_thread::tie_command_to_thread};
+use crate::errors::ErrorWithFilePath;
 
 thread_local! {
   static EXIFTOOL: RefCell<RespawningExifToolWorker> = const { RefCell::new(RespawningExifToolWorker::new()) };
@@ -41,19 +41,20 @@ impl ExifToolWorker {
       .stdout(Stdio::piped())
       .stderr(Stdio::piped());
 
-    tie_command_to_thread(&mut command);
-
     let mut wrapped_cmd = CommandWrap::from(command);
 
     #[cfg(windows)]
     {
       use windows::Win32::System::Threading::*;
       wrapped_cmd
-        .wrap(CreationFlags(CREATE_NO_WINDOW | DETACHED_PROCESS))
+        .wrap(CreationFlags((CREATE_NO_WINDOW | DETACHED_PROCESS).0))
         .wrap(JobObject);
     }
     #[cfg(unix)]
     wrapped_cmd.wrap(ProcessGroup::leader());
+    #[cfg(target_os = "linux")]
+    wrapped_cmd.wrap(PropagateThreadDeath::default());
+    wrapped_cmd.wrap(KillOnDrop);
 
     let mut process = wrapped_cmd.spawn().context("Failed to spawn exiftool")?;
 
