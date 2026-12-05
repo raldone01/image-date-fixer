@@ -147,7 +147,9 @@ process-wrap = { version = "11.0.0", features = [
   "kill-on-drop",
   "propagate-thread-death",
 ], default-features = false }
-dua-core = { version = "7.0.0" } # Bugged missing feature see https://github.com/Byron/dua-cli/issues/444 , features = ["unstable"] }
+dua-core = { git = "https://github.com/Byron/dua-cli", tag = "dua-core/v7.0.0", features = [
+  "unstable",
+] } # waiting on https://github.com/Byron/dua-cli/issues/444
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101.0", features = ["Win32_System_Threading"] }

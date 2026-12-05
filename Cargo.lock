@@ -324,9 +324,9 @@ dependencies = [
 [[package]]
 name = "dua-core"
 version = "7.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20251112afc739de1cbf4e7aeb406b5a4b95d243cd0b0a15ea7a68f0f6c515fe"
+source = "git+https://github.com/Byron/dua-cli?tag=dua-core%2Fv7.0.0#c23b81d99f57b9b4f65bc22695052d1931f96c09"
 dependencies = [
+ "bitflags 2.13.2",
  "crossbeam",
  "libc",
  "windows-sys 0.61.2",
